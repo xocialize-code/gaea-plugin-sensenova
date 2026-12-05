@@ -14,6 +14,9 @@ import MLXToolKit
 // - sensenova-u1-fast-v1: the same on the V1 adapter, kept so existing seeds keep reproducing;
 // - sensenova-u1-tailsteer (0.2.0): the V2 8-step recipe over SenseNova's TailSteer finetune, which drifts less when
 //   each edit's result is edited again. One lane: a 4-bit build loses the benefit, so the package has none.
+// And one SenseNova-U1.6 checkpoint (0.3.0, Gaea AB-A-0362), a retrain on the same architecture:
+// - sensenova-u1.6-turbo: U1.6 with upstream's 4-step adapter, without CFG; a different draw from the U1.5 tiers, not a
+//   better default. U1.6's 8-step tier is in the package and deliberately not offered.
 // Each generates and edits from one reference. The package also answers visual questions (imageAnalysis) on every
 // tier; that is not offered yet.
 //
@@ -31,6 +34,7 @@ public enum Model: String, CaseIterable, Sendable {
     case fast = "sensenova-u1-fast"
     case fastV1 = "sensenova-u1-fast-v1"
     case tailSteer = "sensenova-u1-tailsteer"
+    case turboU16 = "sensenova-u1.6-turbo"
 
     public var title: String {
         switch self {
@@ -38,6 +42,7 @@ public enum Model: String, CaseIterable, Sendable {
         case .fast: "SenseNova-U1.5 8-step"
         case .fastV1: "SenseNova-U1.5 8-step (V1 adapter)"
         case .tailSteer: "SenseNova-U1.5 TailSteer 8-step"
+        case .turboU16: "SenseNova-U1.6 4-step"
         }
     }
 
@@ -48,6 +53,7 @@ public enum Model: String, CaseIterable, Sendable {
         case .fast: [(.int8, .fast8V2), (.int4, .fast4V2)]
         case .fastV1: [(.int8, .fast8), (.int4, .fast4)]
         case .tailSteer: [(.int8, .fast8V2TailSteer)]
+        case .turboU16: [(.int8, .u16Turbo8), (.int4, .u16Turbo4)]
         }
     }
 
@@ -104,7 +110,7 @@ public func snapped(_ size: (Int, Int)) throws -> (width: Int, height: Int, warn
     }
     let width = Int(w) / grid * grid, height = Int(h) / grid * grid
     guard min(width, height) >= minSide, max(width, height) <= maxSide else {
-        throw GPPError(.invalidRequest, "SenseNova-U1.5 draws \(minSide)–\(maxSide) px a side and at most 2048² in area; "
+        throw GPPError(.invalidRequest, "SenseNova draws \(minSide)–\(maxSide) px a side and at most 2048² in area; "
             + "\(size.0)×\(size.1) doesn't fit.", detail: ["param": "size"])
     }
     let warning = (width, height) == size ? nil : Warning(
@@ -156,7 +162,7 @@ struct Shared {
         let negative = job.param("negative_prompt")?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         if negative != nil, model.distilled || edit {
             warnings.append(Warning(code: "negative_prompt_ignored",
-                                    message: edit ? "SenseNova-U1.5's edit has no negative-prompt branch, so a negative prompt does nothing."
+                                    message: edit ? "SenseNova's edit has no negative-prompt branch, so a negative prompt does nothing."
                                         : "\(model.title) is distilled to run without CFG, so a negative prompt does nothing; "
                                         + "sensenova-u1 honours it.",
                                     param: "negative_prompt"))
@@ -252,10 +258,14 @@ public func lanes(_ model: Model) -> [LaneDefinition] {
     }
 }
 
-/// Apache-2.0 on every checkpoint; the terms are the checkpoint's own page (TailSteer is a separate upstream repo).
+/// Apache-2.0 on every checkpoint; the terms are the checkpoint's own page (TailSteer and U1.6 are separate upstream repos).
 func license(_ model: Model) -> JSONValue {
-    ["spdx": "Apache-2.0", "commercial_use": true,
-     "terms_url": .string("https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT" + (model == .tailSteer ? "-TailSteer" : ""))]
+    let page: String = switch model {
+    case .tailSteer: "SenseNova-U1.5-8B-MoT-TailSteer"
+    case .turboU16: "SenseNova-U1.6-8B-MoT"
+    default: "SenseNova-U1.5-8B-MoT"
+    }
+    return ["spdx": "Apache-2.0", "commercial_use": true, "terms_url": .string("https://huggingface.co/sensenova/" + page)]
 }
 let limits = PluginManifest.Limits(maxPixels: maxPixels, minSide: minSide, maxSide: maxSide, sizeMultiple: grid)
 let editLimits = PluginManifest.Limits(maxPixels: maxPixels, minSide: minSide, maxSide: maxSide, sizeMultiple: grid,
@@ -264,7 +274,7 @@ let editLimits = PluginManifest.Limits(maxPixels: maxPixels, minSide: minSide, m
 func params(_ model: Model, edit: Bool) -> JSONValue {
     var properties: [String: JSONValue] = [
         "x-sensenova.steps": ["type": "integer", "minimum": 1, "maximum": 100, "default": .int(Int64(model.defaultSteps)),
-                              "description": .string(model.distilled ? "Denoising steps. \(model.title) is distilled for 8."
+                              "description": .string(model.distilled ? "Denoising steps. \(model.title) is distilled for \(model.defaultSteps)."
                                   : "Denoising steps; more is slower and finer."),
                               "x-mes-ui": ["widget": "slider", "label": "Steps", "advanced": true]],
     ]
@@ -303,6 +313,11 @@ func offerModel(_ model: Model, edit: Bool) -> JSONValue {
     case (.tailSteer, true): "Instruction editing for results that get edited again: the TailSteer finetune keeps the rest "
         + "of the picture steadier over a chain of edits than sensenova-u1-fast. 8 steps without CFG, drawn at the "
         + "image's size."
+    case (.turboU16, false): "SenseNova-U1.6 with upstream's 4-step adapter, without CFG: about twice as fast as the 8-step "
+        + "models. A different draw from the U1.5 models, not a better one: stronger on dense multi-label text, weaker on a "
+        + "minimalist title poster. Negative prompts do nothing. Multiples of 32, up to 2048² in area."
+    case (.turboU16, true): "Instruction editing from one image on SenseNova-U1.6 in 4 steps without CFG. Drawn at the "
+        + "image's size."
     }
     let tiers: JSONValue = model.distilled ? ["draft", "standard"] : ["standard", "best"]
     return [
@@ -315,7 +330,7 @@ func offerModel(_ model: Model, edit: Bool) -> JSONValue {
 
 public let senseNovaPlugin = GaeaPluginDefinition(
     id: "com.xocialize.gaea.sensenova",
-    version: "0.2.1",
+    version: "0.3.0",
     minGaea: "1.8.0",
     team: "CFZS6RXUCP",
     repo: "https://github.com/xocialize-code/gaea-plugin-sensenova",

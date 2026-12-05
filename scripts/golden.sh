@@ -9,7 +9,10 @@
 # - sensenova-u1-fast at 512², the control that 0.2.0 left the earlier models alone;
 # - sensenova-u1-tailsteer (0.2.0): a 768² picture, an edit of it, and an edit of that edit (a chain, what TailSteer is
 #   for), each turn fed the picture the turn before made over GPP;
-# - the same first edit by sensenova-u1-fast: TailSteer must give another picture, or the lane isn't its artifact.
+# - the same first edit by sensenova-u1-fast: TailSteer must give another picture, or the lane isn't its artifact;
+# - sensenova-u1.6-turbo (0.3.0) on both lanes: a 512² picture and an edit of the int8 picture, each run at 4 steps;
+#   the int8 picture must differ from sensenova-u1-fast's of the same prompt and seed (U1.6, not U1.5), and each int4
+#   output from its int8 one (the lane is its own artifact).
 set -uo pipefail
 ROOT=${0:A:h:h}
 cd $ROOT
@@ -64,6 +67,30 @@ edit fast-edit1 sensenova-u1-fast int8 $OUT/tail-gpp.png "Add a red knitted scar
 if [[ -f $OUT/tail-edit1-gpp.png ]] && ! cmp -s $OUT/tail-edit1-gpp.png $OUT/fast-edit1-gpp.png; then
   pass=$((pass+1)); say "PASS  the TailSteer edit is another picture than sensenova-u1-fast's of the same input and seed"
 else fail=$((fail+1)); say "FAIL  the TailSteer edit equals sensenova-u1-fast's, or wasn't made"; fi
+
+# differ <name-a> <name-b> <what>: the two GPP outputs exist and are different pictures
+differ() {
+  if [[ -f $OUT/$1-gpp.png && -f $OUT/$2-gpp.png ]] && ! cmp -s $OUT/$1-gpp.png $OUT/$2-gpp.png; then
+    pass=$((pass+1)); say "PASS  $3"
+  else fail=$((fail+1)); say "FAIL  $3: the same picture, or one wasn't made"; fi
+}
+# steps <name> <n>: in-process ran n steps, and the worker reported n in effective
+steps() {
+  if grep -Eq '"steps":'$2'[,}]' $OUT/$1-inproc.json && grep -Eq 'x-sensenova\.steps\\?":'$2'[,}]' $OUT/$1-gpp.log; then
+    pass=$((pass+1)); say "PASS  $1 ran $2 steps (in-process, and the worker's effective)"
+  else fail=$((fail+1)); say "FAIL  $1 didn't run $2 steps on both sides"; fi
+}
+
+U16=sensenova-u1.6-turbo
+SCARF="Add a red knitted scarf around the fox's neck. Keep everything else the same."
+generate u16 $U16 int8 512 512
+edit u16-edit $U16 int8 $OUT/u16-gpp.png "$SCARF"
+generate u16-int4 $U16 int4 512 512
+edit u16-int4-edit $U16 int4 $OUT/u16-gpp.png "$SCARF"
+for n in u16 u16-edit u16-int4 u16-int4-edit; do steps $n 4; done
+differ fast u16 "sensenova-u1.6-turbo's picture is another than sensenova-u1-fast's of the same prompt and seed"
+differ u16 u16-int4 "the U1.6 int4 picture is another than int8's: each lane is its own artifact"
+differ u16-edit u16-int4-edit "the U1.6 int4 edit is another than int8's"
 
 for s in $OUT/*.gpp; do
   if python3 ${GAEA_SPEC_ROOT:-$ROOT/../gaea-mes-media-server}/tools/validate.py --transcript $s >> $LOG 2>&1; then pass=$((pass+1)); say "PASS  ${s:t} passes validate.py"

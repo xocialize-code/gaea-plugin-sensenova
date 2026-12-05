@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-// gaea-plugin-sensenova: SenseTime's SenseNova-U1.5 8B MoT (Apache-2.0) as a Gaea research plugin. One worker
+// gaea-plugin-sensenova: SenseTime's SenseNova-U1.5 and U1.6 8B MoT (Apache-2.0) as a Gaea research plugin. One worker
 // executable built on GaeaPluginKit over sensenova-u1-swift, packaged as a signed .gaeaplugin by scripts/build-plugin.sh.
 //
 // sensenova-inproc is not part of the plugin: it runs the same package in-process through MLXServeEngine, with the same
@@ -16,16 +16,16 @@ let package = Package(
     dependencies: [
         kitPath.map { .package(path: $0) }
             ?? .package(url: "https://github.com/xocialize-code/gaea-plugin-kit.git", from: "0.14.1"), // 0.14.1 on: the manifest names the engine actually linked (MLXEngineRelease)
-        .package(url: "https://github.com/xocialize/sensenova-u1-swift.git", exact: "0.7.0"),
-        // mlx-engine-swift 0.82.1, the first on the fleet's mlx-swift 0.33.1 (contract 1.66.0, which only adds imageLocate
-        // to the 1.65.0 Gaea 1.9 decodes). Pinned exactly: a later 0.x could add fields to the worker's memory report
-        // that GPP v1's closed schema doesn't carry, or a contract Gaea can't decode.
-        .package(url: "https://github.com/xocialize/mlx-engine-swift.git", exact: "0.82.1"),
-        // The fleet's mlx-swift fork, as mlx-engine-swift 0.82.1 takes it: 0.33.1 is upstream 0.33.0 with the vendored
-        // MLX's head-dim-split SDPA routes off, which abort or give wrong attention on M5 (AB-D-0264, AB-R-1009). It
-        // replaces the 0.32.4 leak-fix fork (AB-D-0208), whose fix upstream 0.33.0 carries. A root line naming
-        // ml-explore's URL would win and drop the patch.
-        .package(url: "https://github.com/xocialize/mlx-swift", exact: "0.33.1"),
+        // 0.8.0 adds the SenseNova-U1.6 distill tiers beside the U1.5 ones and changes none of them (Gaea AB-A-0362).
+        .package(url: "https://github.com/xocialize/sensenova-u1-swift.git", exact: "0.8.0"),
+        // mlx-engine-swift 0.83.0, the fleet's stack (contract 1.67.0, which Gaea 1.10.0 decodes). Pinned exactly: a later
+        // 0.x could add fields to the worker's memory report that GPP v1's closed schema doesn't carry, or a contract Gaea
+        // can't decode, and 0.85.0 announces GPU work from inside a worker, not yet checked in a plugin.
+        .package(url: "https://github.com/xocialize/mlx-engine-swift.git", exact: "0.83.0"),
+        // The fleet's mlx-swift fork (AB-D-0264): upstream 0.33.x with the vendored MLX's head-dim-split SDPA routes off,
+        // which abort or give wrong attention on M5 (AB-R-1009). A root line naming ml-explore's URL would win and drop
+        // the patch.
+        .package(url: "https://github.com/xocialize/mlx-swift", from: "0.33.1"),
     ],
     targets: [
         .target(
